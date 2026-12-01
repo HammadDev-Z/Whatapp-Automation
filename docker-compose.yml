@@ -23,7 +23,7 @@ services:
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/whatsapp_codes
       PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - whatsapp_auth:/app/.wwebjs_auth
       - whatsapp_cache:/app/.wwebjs_cache
