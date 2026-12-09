@@ -443,11 +443,20 @@ button.danger:hover,
 }
 
 .group-actions,
-.form-actions {
+.form-actions,
+.shift-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.6rem;
+}
+
+.shift-bar {
+  margin-top: 0.95rem;
+}
+
+.shift-bar small {
+  flex-basis: 100%;
 }
 
 .group-actions form {

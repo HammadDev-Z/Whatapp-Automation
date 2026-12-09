@@ -11,6 +11,7 @@ const { UsageReportingService } = require('../services/usage-reporting');
 const { GroupLimitRepository } = require('../services/group-limit-repository');
 const { CalculationRepository } = require('../services/calculation-repository');
 const { CalculateAccessRepository } = require('../services/calculate-access-repository');
+const { shiftCodesByIds } = require('../services/code-shift');
 
 function table(headers, rows, className = '') {
   return `<div class="table-wrap ${escapeHtml(className)}"><table><thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead><tbody>${rows.join('') || `<tr><td colspan="${headers.length}" class="empty-state">No records found</td></tr>`}</tbody></table></div>`;
@@ -170,12 +171,24 @@ function createDashboardRouter({ pool, config }) {
         values
       )).rows;
       const hasNext = records.length > limit;
-      const rows = records.slice(0, limit).map((code) => `<tr><td class="block-number">#${code.id}</td><td>${escapeHtml(maskCode(code.code))}</td><td>${escapeHtml(code.category)}</td><td>${badge(code.status)}</td><td>${badge(code.delivery_status || 'not sent')}</td><td>${timestamp(code.created_at)}</td><td>${timestamp(code.used_at)}</td><td>${escapeHtml(code.group_name || code.used_by_group || '—')}</td><td>${escapeHtml(code.requested_by || '—')}</td></tr>`);
+      const rows = records.slice(0, limit).map((code) => `<tr><td>${code.status === 'unused' ? `<input type="checkbox" name="ids" value="${code.id}">` : ''}</td><td class="block-number">#${code.id}</td><td>${escapeHtml(maskCode(code.code))}</td><td>${escapeHtml(code.category)}</td><td>${badge(code.status)}</td><td>${badge(code.delivery_status || 'not sent')}</td><td>${timestamp(code.created_at)}</td><td>${timestamp(code.used_at)}</td><td>${escapeHtml(code.group_name || code.used_by_group || '—')}</td><td>${escapeHtml(code.requested_by || '—')}</td></tr>`);
       const categories = await activeCategories(pool);
       const options = categories.map((item) => `<option value="${escapeHtml(item.category)}" ${req.query.category === item.category ? 'selected' : ''}>${escapeHtml(item.display_name)}</option>`).join('');
       const filters = `<form class="filters"><label>Category<select name="category"><option value="">All categories</option>${options}</select></label><label>Status<select name="status"><option value="">All statuses</option>${['unused','used'].map((status) => `<option value="${status}" ${req.query.status === status ? 'selected' : ''}>${status}</option>`).join('')}</select></label><button>Filter lifecycle</button><a class="button secondary" href="/dashboard/codes">Clear</a></form>`;
-      res.send(layout('Code lifecycle', `<section class="hero compact"><div><div class="eyebrow">ASSET REGISTRY</div><h1>Code lifecycle</h1><p>Masked inventory records with creation, usage, requester, group, and delivery state.</p></div></section>${filters}${table(['Record','Masked code','Category','Status','Delivery','Created UTC','Used UTC','Group','Requester'], rows, 'ledger-table')}${pagination('/dashboard/codes', { category: req.query.category || '', status: req.query.status || '' }, page, hasNext)}`, req.session.csrfToken));
+      const shiftOptions = categories.map((item) => `<option value="${escapeHtml(item.category)}">${escapeHtml(item.display_name)}</option>`).join('');
+      const shiftForm = `<form method="post" action="/dashboard/codes/shift-selected"><input type="hidden" name="_csrf" value="${req.session.csrfToken}">${table(['','Record','Masked code','Category','Status','Delivery','Created UTC','Used UTC','Group','Requester'], rows, 'ledger-table')}<div class="shift-bar"><label>Move checked codes to<select name="category" required><option value="">Choose category</option>${shiftOptions}</select></label><button type="submit">Shift selected codes</button><small>Only codes still unused are moved; anything already delivered is left untouched and unchecked boxes are ignored.</small></div></form>`;
+      res.send(layout('Code lifecycle', `<section class="hero compact"><div><div class="eyebrow">ASSET REGISTRY</div><h1>Code lifecycle</h1><p>Masked inventory records with creation, usage, requester, group, and delivery state.</p></div></section>${filters}${shiftForm}${pagination('/dashboard/codes', { category: req.query.category || '', status: req.query.status || '' }, page, hasNext)}`, req.session.csrfToken));
     } catch (error) { next(error); }
+  });
+
+  router.post('/dashboard/codes/shift-selected', verifyCsrf, async (req, res, next) => {
+    try {
+      const result = await shiftCodesByIds(pool, req.body.category, req.body.ids);
+      res.send(layout('Shift result', `<section class="card result-card"><div class="success-icon">✓</div><div class="eyebrow">BLOCK COMMITTED</div><h1>Codes shifted</h1><p>Target category <span class="category-token">${escapeHtml(result.category)}</span></p><div class="result-grid"><div><strong>${result.moved}</strong><span>Moved</span></div><div><strong>${result.skipped}</strong><span>Skipped (not unused)</span></div><div><strong>${result.notFound}</strong><span>Not found</span></div></div><a class="button" href="/dashboard/codes">Return to code lifecycle</a><a class="button secondary" href="/dashboard/audit">View ledger</a></section>`, req.session.csrfToken));
+    } catch (error) {
+      if (/category|code/i.test(error.message)) return res.status(400).send(layout('Shift failed', `<section class="card narrow"><h1>Nothing was moved</h1><p>${escapeHtml(error.message)}</p><a class="button" href="/dashboard/codes">Return to code lifecycle</a></section>`, req.session.csrfToken));
+      next(error);
+    }
   });
 
   router.get('/dashboard/groups', async (req, res, next) => {
